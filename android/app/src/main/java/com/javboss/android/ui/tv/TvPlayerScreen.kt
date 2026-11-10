@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
@@ -97,6 +98,14 @@ fun TvPlayerScreen(
     var subVisible by remember { mutableStateOf(true) }
     var subPos by remember { mutableStateOf(0L) }
     var panelOpen by remember { mutableStateOf(false) }
+    // 字幕样式：本次播放的临时覆盖
+    var subFontLocal by remember { mutableStateOf<Float?>(null) }
+    var subBgLocal by remember { mutableStateOf<Float?>(null) }
+    val subPrefs by com.javboss.android.di.AppGraph.settings.uiPrefs.collectAsState(
+        initial = com.javboss.android.data.settings.UiPrefs(),
+    )
+    val subFontScale = (subFontLocal ?: subPrefs.subtitleFontScale).coerceIn(0.8f, 1.6f)
+    val subBgAlpha = (subBgLocal ?: subPrefs.subtitleBgAlpha).coerceIn(0f, 1f)
     var subSkipped by remember { mutableStateOf(false) }
     var seekOsdTarget by remember { mutableStateOf(0L) }
     val seekScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -236,9 +245,13 @@ fun TvPlayerScreen(
                     overlayVisible = true
                     return@onKeyEvent true
                 }
-                if (panelOpen && event.key == Key.Back) {
-                    panelOpen = false
-                    return@onKeyEvent true
+                if (panelOpen) {
+                    // 面板打开时只接管 BACK / 菜单键，其余（方向键、OK）交给弹窗里的焦点系统
+                    if (event.key == Key.Back) {
+                        panelOpen = false
+                        return@onKeyEvent true
+                    }
+                    return@onKeyEvent false
                 }
                 // 续播提示：「OK」继续播放，「←」从头开始
                 val resumePrompt = !vm.state.resumeDecided && vm.state.resumeMs > 5000
@@ -396,6 +409,10 @@ fun TvPlayerScreen(
                         }
                     }
                 },
+                fontScale = subFontScale,
+                bgAlpha = subBgAlpha,
+                onFontScale = { subFontLocal = it },
+                onBgAlpha = { subBgLocal = it },
                 onReset = {
                     val code = subCode
                     val name = subName
@@ -427,6 +444,7 @@ fun TvPlayerScreen(
         }
 
         // 自绘字幕（自绘层，偏移即时生效）
+
         if (subVisible && subCues.isNotEmpty()) {
             val t0 = subPos - subOffset
             // 只在文本变化时重组
@@ -448,10 +466,15 @@ fun TvPlayerScreen(
                         cue,
                         color = Color.White,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        style = MaterialTheme.typography.titleMedium,
+                        // C3 字幕样式：字号倍数 + 背景不透明度
+                        fontSize = (24f * subFontScale).sp,
+                        lineHeight = (32f * subFontScale).sp,
                         modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .background(
+                                Color.Black.copy(alpha = subBgAlpha),
+                                RoundedCornerShape(6.dp),
+                            )
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
                     )
                 }
             }

@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -343,6 +344,11 @@ fun TvSubtitleOffsetDialog(
     onClose: () -> Unit,
     onShift: (Long) -> Unit,
     onReset: () -> Unit,
+    /** 本次播放的字幕样式 */
+    fontScale: Float = 1.0f,
+    bgAlpha: Float = 0.45f,
+    onFontScale: (Float) -> Unit = {},
+    onBgAlpha: (Float) -> Unit = {},
     onDetach: () -> Unit,
     onToggleSkip: (Boolean) -> Unit,
 ) {
@@ -377,6 +383,81 @@ fun TvSubtitleOffsetDialog(
             OffsetChip("+0.1s", currentName != null) { onShift(100) }
             OffsetChip("+0.5s", currentName != null) { onShift(500) }
             OffsetChip("+1s", currentName != null) { onShift(1000) }
+        }
+
+        // 打开面板就把焦点送进来（否则遥控器"点开后没反应"）
+        val styleFontFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        val styleBgFocus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+        val styleScope = androidx.compose.runtime.rememberCoroutineScope()
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            repeat(10) {
+                kotlinx.coroutines.delay(80)
+                if (runCatching { styleFontFocus.requestFocus() }.isSuccess) return@LaunchedEffect
+            }
+        }
+
+        // 字幕样式：字号 + 背景 放同一行（本次播放生效，全局默认在设置里）
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TvFocusable(
+                onClick = {
+                    onFontScale(
+                        when {
+                            fontScale < 0.95f -> 1.0f
+                            fontScale < 1.15f -> 1.25f
+                            fontScale < 1.4f -> 1.5f
+                            else -> 0.85f
+                        },
+                    )
+                    // 改值会让整屏重组，焦点容易掉：重试把自己聚焦回来
+                    styleScope.launch {
+                        repeat(8) {
+                            kotlinx.coroutines.delay(80)
+                            if (runCatching { styleFontFocus.requestFocus() }.isSuccess) return@launch
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.focusRequester(styleFontFocus),
+            ) {
+                Text(
+                    "字号 " + String.format(java.util.Locale.US, "%.2f", fontScale) + "×",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
+            TvFocusable(
+                onClick = {
+                    onBgAlpha(
+                        when {
+                            bgAlpha < 0.1f -> 0.30f
+                            bgAlpha < 0.4f -> 0.45f
+                            bgAlpha < 0.6f -> 0.70f
+                            else -> 0.0f
+                        },
+                    )
+                    styleScope.launch {
+                        repeat(8) {
+                            kotlinx.coroutines.delay(80)
+                            if (runCatching { styleBgFocus.requestFocus() }.isSuccess) return@launch
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.focusRequester(styleBgFocus),
+            ) {
+                Text(
+                    "背景 " + when {
+                        bgAlpha < 0.1f -> "无"
+                        bgAlpha < 0.4f -> "淡"
+                        bgAlpha < 0.6f -> "中"
+                        else -> "浓"
+                    },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TvFocusable(onClick = onReset, shape = RoundedCornerShape(8.dp), flat = true) {

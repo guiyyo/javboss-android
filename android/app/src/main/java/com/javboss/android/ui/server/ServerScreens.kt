@@ -61,7 +61,24 @@ class DirectoryViewModel : ViewModel() {
         private set
     /** 正在扫描的秒数（0 = 无扫描任务） */
     var scanElapsed by mutableStateOf(0)
+    /** 目录工具弹窗（上游 2.1.4/2.1.5）：清理垃圾 / 整理+生成 NFO */
+    /** 「更多」弹窗：清理垃圾 / 整理 / 删除 */
+    var moreDir by mutableStateOf<DirectoryRef?>(null)
         private set
+
+    fun openMore(dir: DirectoryRef) { moreDir = dir }
+    fun closeMore() { moreDir = null }
+    fun currentMore(): DirectoryRef? = moreDir
+
+    var cleanupDir by mutableStateOf<DirectoryRef?>(null)
+        private set
+    var processDir by mutableStateOf<DirectoryRef?>(null)
+        private set
+
+    fun openProcess(dir: DirectoryRef) { processDir = dir }
+    fun closeProcess() { processDir = null }
+    fun openCleanup(dir: DirectoryRef) { cleanupDir = dir }
+    fun closeCleanup() { cleanupDir = null }
 
     fun load(showLoading: Boolean = true) {
         if (showLoading) loading = true
@@ -219,6 +236,8 @@ fun DirectoryScreen(onBack: () -> Unit, vm: DirectoryViewModel = viewModel()) {
                                             )
                                         }
                                         TextButton(onClick = { vm.scan(dir) }) { Text("扫描") }
+                        // 手机上这一排放不下四个按钮（清理/整理会被裁掉），收进「更多」
+                        TextButton(onClick = { vm.openMore(dir) }) { Text("更多") }
                                         TextButton(onClick = { confirmDelete = dir }) {
                                             Text("删除", color = MaterialTheme.colorScheme.error)
                                         }
@@ -240,6 +259,36 @@ fun DirectoryScreen(onBack: () -> Unit, vm: DirectoryViewModel = viewModel()) {
         }
     }
 
+
+    // 目录工具弹窗（上游 2.4/2.1.5：垃圾清理 / 整理+生成 NFO）
+    vm.currentMore()?.let { d ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.closeMore() },
+            title = { Text("目录操作") },
+            text = {
+                androidx.compose.foundation.layout.Column {
+                    Text(d.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { vm.closeMore(); vm.openCleanup(d) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("清理垃圾文件", modifier = Modifier.fillMaxWidth())
+                    }
+                    TextButton(onClick = { vm.closeMore(); vm.openProcess(d) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("整理目录 / 生成 NFO 与封面", modifier = Modifier.fillMaxWidth())
+                    }
+                    TextButton(onClick = { vm.closeMore(); confirmDelete = d }, modifier = Modifier.fillMaxWidth()) {
+                        Text("删除这个目录", color = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.closeMore() }) { Text("关闭") } },
+        )
+    }
+
+    vm.cleanupDir?.let { d ->
+        DirectoryCleanupDialog(dirId = d.id, dirPath = d.path, onDismiss = { vm.closeCleanup() })
+    }
+    vm.processDir?.let { d ->
+        DirectoryProcessDialog(dirId = d.id, dirPath = d.path, onDismiss = { vm.closeProcess() })
+    }
 }
 
 /* ================================================================ 下载 */
@@ -291,6 +340,7 @@ class DownloadViewModel : ViewModel() {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+
 @Composable
 fun DownloadScreen(onBack: () -> Unit, vm: DownloadViewModel = viewModel()) {
     var createOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }

@@ -57,6 +57,11 @@ fun SubtitlePanel(
     onDismiss: () -> Unit,
     onShift: (Long) -> Unit,
     onResetOffset: () -> Unit,
+    /** 当前会话的字幕样式（null = 用设置里的全局默认） */
+    fontScale: Float = 1.0f,
+    bgAlpha: Float = 0.45f,
+    onFontScale: (Float) -> Unit = {},
+    onBgAlpha: (Float) -> Unit = {},
     onDetach: () -> Unit,
     onUseEmbedded: () -> Unit,
     onToggleSkip: (Boolean) -> Unit,
@@ -119,6 +124,36 @@ fun SubtitlePanel(
             OffsetButton("+0.1s", currentName != null) { onShift(100) }
             OffsetButton("+0.5s", currentName != null) { onShift(500) }
             OffsetButton("+1s", currentName != null) { onShift(1000) }
+        }
+
+        // 字幕样式：仅本次播放生效（全局默认在设置里）
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PanelTextButton(
+                "字号 " + String.format(java.util.Locale.US, "%.2f", fontScale) + "×",
+                true,
+            ) {
+                onFontScale(
+                    when {
+                        fontScale < 0.95f -> 1.0f
+                        fontScale < 1.15f -> 1.25f
+                        fontScale < 1.4f -> 1.5f
+                        else -> 0.85f
+                    },
+                )
+            }
+            PanelTextButton("背景 " + bgLabel(bgAlpha), true) {
+                onBgAlpha(
+                    when {
+                        bgAlpha < 0.1f -> 0.30f
+                        bgAlpha < 0.4f -> 0.45f
+                        bgAlpha < 0.6f -> 0.70f
+                        else -> 0.0f
+                    },
+                )
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -203,4 +238,12 @@ private fun DarkChip(label: String, selected: Boolean, enabled: Boolean, onClick
             selectedLabelColor = Color.White,
         ),
     )
+}
+
+
+private fun bgLabel(alpha: Float): String = when {
+    alpha < 0.1f -> "无"
+    alpha < 0.4f -> "淡"
+    alpha < 0.6f -> "中"
+    else -> "浓"
 }

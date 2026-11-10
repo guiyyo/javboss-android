@@ -70,6 +70,10 @@ data class UiPrefs(
     val netProxyType: String = "http",
     /** 只显示/只选中文字幕 */
     val subtitleChineseOnly: Boolean = true,
+    /** 字幕字号倍数（0.8~1.6） */
+    val subtitleFontScale: Float = 1.0f,
+    /** 字幕背景不透明度（0~1） */
+    val subtitleBgAlpha: Float = 0.45f,
     /** 字幕语言偏好顺序（逗号分隔，靠前优先），默认 简中 > 繁中 > 其它中文 */
     val subtitleLangOrder: String = "zh-Hans,zh-Hant,zh",
     /** 启动时自动检查 GitHub 更新 */
@@ -125,6 +129,8 @@ object UiPrefsKeys {
     val NET_PROXY_TYPE = stringPreferencesKey("ui_net_proxy_type")
     val SUBTITLE_LANG_ORDER = stringPreferencesKey("ui_subtitle_lang_order")
     val SUBTITLE_CHINESE_ONLY = booleanPreferencesKey("ui_subtitle_chinese_only")
+    val SUBTITLE_FONT_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("ui_subtitle_font_scale")
+    val SUBTITLE_BG_ALPHA = androidx.datastore.preferences.core.floatPreferencesKey("ui_subtitle_bg_alpha")
     val AUTO_CHECK_UPDATE = booleanPreferencesKey("ui_auto_check_update")
     val UPDATE_SKIPPED_VERSION = stringPreferencesKey("ui_update_skipped_version")
     val UPDATE_MIRROR = stringPreferencesKey("ui_update_mirror")

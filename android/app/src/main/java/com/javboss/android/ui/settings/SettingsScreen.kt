@@ -76,6 +76,7 @@ fun SettingsScreen(
     val prefs by AppGraph.settings.uiPrefs.collectAsState(initial = UiPrefs())
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    var serverUpdateOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var crashLogOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var modeDialogOpen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var subtitleBaseDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -749,6 +750,40 @@ fun SettingsScreen(
                     subtitleBaseInput = prefs.subtitleCatBase
                     subtitleBaseDialog = true
                 }
+                NavRow(
+                    "字幕样式 · 字号",
+                    when {
+                        prefs.subtitleFontScale < 0.95f -> "小（0.85×）"
+                        prefs.subtitleFontScale < 1.15f -> "标准（1.0×）"
+                        prefs.subtitleFontScale < 1.4f -> "大（1.25×）"
+                        else -> "特大（1.5×）"
+                    },
+                ) {
+                    val next = when {
+                        prefs.subtitleFontScale < 0.95f -> 1.0f
+                        prefs.subtitleFontScale < 1.15f -> 1.25f
+                        prefs.subtitleFontScale < 1.4f -> 1.5f
+                        else -> 0.85f
+                    }
+                    scope.launch { AppGraph.settings.setSubtitleFontScale(next) }
+                }
+                NavRow(
+                    "字幕样式 · 背景",
+                    when {
+                        prefs.subtitleBgAlpha < 0.1f -> "无背景"
+                        prefs.subtitleBgAlpha < 0.4f -> "淡（30%）"
+                        prefs.subtitleBgAlpha < 0.6f -> "中（45%）"
+                        else -> "浓（70%）"
+                    },
+                ) {
+                    val next = when {
+                        prefs.subtitleBgAlpha < 0.1f -> 0.30f
+                        prefs.subtitleBgAlpha < 0.4f -> 0.45f
+                        prefs.subtitleBgAlpha < 0.6f -> 0.70f
+                        else -> 0.0f
+                    }
+                    scope.launch { AppGraph.settings.setSubtitleBgAlpha(next) }
+                }
                 NavRow("导出已匹配字幕", "打包为 ZIP，条目名 = 番号.语言.srt") {
                     exportSubtitlesZip.launch("javboss-subtitles.zip")
                 }
@@ -883,6 +918,9 @@ fun SettingsScreen(
             }
 
             SectionCard("服务器管理（会修改服务器）", "目录 / 下载 / 资源 / 数据源，改动会写到服务端") {
+                NavRow("服务器版本 / 更新", "查看服务端版本，检查并安装更新（Docker 版只给指引）") {
+                    serverUpdateOpen = true
+                }
                 NavRow("目录管理", "启用开关、扫描、统计", onOpenDirectories)
                 NavRow("服务器配置", "与 /config 对照（只读）", onOpenServerConfig)
                 NavRow("下载中心", "任务列表、重试/取消/删除、新建磁力", onOpenDownloads)
@@ -1061,6 +1099,10 @@ fun SettingsScreen(
             mirror = if (prefs.netProxyHost.isNotBlank()) "" else prefs.updateMirror,
             onDismiss = { updateInfo = null },
         )
+    }
+
+    if (serverUpdateOpen) {
+        com.javboss.android.ui.server.ServerUpdateDialog(onDismiss = { serverUpdateOpen = false })
     }
 
     if (mirrorDialog) {

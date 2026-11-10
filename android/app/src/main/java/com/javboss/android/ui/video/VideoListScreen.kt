@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,10 +34,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,6 +124,44 @@ class VideoListViewModel : ViewModel() {
     var hideJav by mutableStateOf(false)
         private set
 
+    /** 视频子目录浏览（上游 2.1.4）：当前选中的库根 + 相对子目录 */
+    var directoryId by mutableStateOf<Long?>(null)
+        private set
+    var subdirectory by mutableStateOf<String?>(null)
+        private set
+    var directories by mutableStateOf<List<com.javboss.android.data.model.VideoDirectoryItem>>(emptyList())
+        private set
+    /** 服务器是否支持 /videos/directories（老服务器 404 → 隐藏入口） */
+    var dirSupported by mutableStateOf(true)
+        private set
+    var dirLoading by mutableStateOf(false)
+        private set
+
+    fun loadDirectories() {
+        if (dirLoading) return
+        dirLoading = true
+        viewModelScope.launch {
+            when (val r = AppGraph.video.directories()) {
+                is ApiResult.Success -> {
+                    directories = r.data.items.filter { it.path.isNotBlank() }.sortedBy { it.path }
+                    dirSupported = true
+                }
+                is ApiResult.Failure -> {
+                    // 老服务器没有这个接口：隐藏目录入口，不影响其它功能
+                    if (r.message.contains("404") || r.message.contains("不存在", true)) dirSupported = false
+                }
+            }
+            dirLoading = false
+        }
+    }
+
+    fun setDirectory(id: Long?, path: String?) {
+        if (directoryId == id && subdirectory == path) return
+        directoryId = id
+        subdirectory = path
+        refresh()
+    }
+
     private var configLoaded = false
 
     init {
@@ -163,7 +204,10 @@ class VideoListViewModel : ViewModel() {
         if (loading || loadingMore || endReached) return
         loadingMore = true
         viewModelScope.launch {
-            when (val result = AppGraph.video.list(offset = items.size, limit = 30, search = search, sort = sort, hideJav = hideJav)) {
+            when (val result = AppGraph.video.list(
+                offset = items.size, limit = 30, search = search, sort = sort, hideJav = hideJav,
+                directoryId = directoryId, subdirectory = subdirectory,
+            )) {
                 is ApiResult.Success -> {
                     val newItems = result.data.items
                     items = items + newItems
@@ -191,6 +235,10 @@ fun VideoListScreen(
     var tagTarget by remember { mutableStateOf<VideoRow?>(null) }
     var batchTagOpen by remember { mutableStateOf(false) }
     var videoTags by remember { mutableStateOf<List<TagCount>>(emptyList()) }
+    var dirDialogOpen by remember { mutableStateOf(false) }
+    val dirCrumb = vm.subdirectory?.takeIf { it.isNotBlank() }
+
+    LaunchedEffect(Unit) { vm.loadDirectories() }
     val gridState = rememberLazyGridState()
     val spec = com.javboss.android.ui.common.rememberLayoutSpec()
     val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -215,7 +263,7 @@ fun VideoListScreen(
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchText.isNotEmpty()) {
-                        IconButton(onClick = { searchText = ""; vm.applySearch("") }) {
+            IconButton(onClick = { searchText = ""; vm.applySearch("") }) {
                             Icon(Icons.Filled.Clear, contentDescription = "清空")
                         }
                     }
@@ -224,6 +272,25 @@ fun VideoListScreen(
                 keyboardActions = KeyboardActions(onSearch = { vm.applySearch(searchText.trim()) }),
                 modifier = Modifier.weight(1f),
             )
+            if (vm.dirSupported) {
+                // 带文字的入口（纯图标太隐蔽，用户找不到）
+                TextButton(onClick = { dirDialogOpen = true }) {
+                    Icon(
+                        Icons.Filled.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (dirCrumb != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        "目录",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (dirCrumb != null) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "设置")
             }
@@ -251,6 +318,24 @@ fun VideoListScreen(
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
+        if (dirCrumb != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "目录：" + dirCrumb,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = { vm.setDirectory(null, null) }) { Text("返回全部") }
+            }
+        }
+
         Text(
             text = if (vm.total > 0) "共 ${vm.total} 个视频" + if (vm.hideJav) "（已隐藏已刮削）" else "" else " ",
             style = MaterialTheme.typography.labelMedium,
@@ -305,6 +390,47 @@ fun VideoListScreen(
                 }
             }
         }
+    }
+
+    // 目录选择：列出服务端索引到的子目录（含视频数），点即按该目录筛选
+    if (dirDialogOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dirDialogOpen = false },
+            title = { Text("按目录浏览") },
+            text = {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.heightIn(max = 420.dp)
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                ) {
+                    TextButton(
+                        onClick = { dirDialogOpen = false; vm.setDirectory(null, null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("全部目录（不筛选）", modifier = Modifier.fillMaxWidth()) }
+                    vm.directories.forEach { d ->
+                        TextButton(
+                            onClick = { dirDialogOpen = false; vm.setDirectory(d.directoryId, d.path) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "　".repeat((d.depth - 1).coerceAtLeast(0)) + d.leaf +
+                                    "（" + d.videoCount + "）",
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (vm.subdirectory == d.path) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                    if (vm.directories.isEmpty()) {
+                        Text(
+                            if (vm.dirLoading) "正在读取目录…" else "服务端还没有索引到子目录",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { dirDialogOpen = false }) { Text("关闭") } },
+        )
     }
 
     actionTarget?.let { video ->

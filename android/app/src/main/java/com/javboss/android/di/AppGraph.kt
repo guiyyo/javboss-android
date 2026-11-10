@@ -51,6 +51,13 @@ object AppGraph {
         private set
     lateinit var subtitle: com.javboss.android.data.subtitle.SubtitleRepository
         private set
+    /** 服务端能力探测（2.1.4 / 2.1.5） */
+    val serverCaps get() = com.javboss.android.data.ServerCapabilities
+
+    /** 目录工具 / 服务器更新（上游 2.1.4+） */
+    lateinit var serverTools: com.javboss.android.data.repo.ServerToolsRepository
+        private set
+
     /** 备份与恢复（A3） */
     lateinit var backup: com.javboss.android.data.backup.BackupManager
         private set
@@ -71,6 +78,7 @@ object AppGraph {
         server = ServerRepository(settings)
         tags = TagRepository(settings)
         scrape = ScrapeRepository(settings)
+        serverTools = com.javboss.android.data.repo.ServerToolsRepository(settings)
         // 迁移：旧版把 Cloudflare Workers 反代写进了设置，国内已不可用 → 自动清空
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
             .launch {

@@ -48,9 +48,11 @@ object SubtitleFill {
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** 待复核的番号（持久化） */
-    private val _manual = MutableStateFlow<List<String>>(emptyList())
-    val manual: StateFlow<List<String>> = _manual.asStateFlow()
+    /** 待复核条目：番号 + 失败原因 + 时间（持久化，旧格式是纯字符串数组，读取时兼容） */
+    data class ManualEntry(val code: String, val reason: String = "", val at: Long = 0L)
+
+    private val _manual = MutableStateFlow<List<ManualEntry>>(emptyList())
+    val manual: StateFlow<List<ManualEntry>> = _manual.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
@@ -157,6 +159,12 @@ object SubtitleFill {
                 if (tk !in NOISE_TOKENS) sb.append(tk)
                 val cur = sb.toString()
                 if (cur == target) return true
+                // 允许番号后面多 1~2 个字母后缀：SONE-448S / IPZZ-725C 也认；
+                // 但多出数字（SONE-4480）仍然不算，避免误匹配别的番号。
+                if (cur.length > target.length && cur.startsWith(target)) {
+                    val rest = cur.substring(target.length)
+                    if (rest.length <= 2 && rest.all { it in 'A'..'Z' }) return true
+                }
                 if (cur.length >= target.length || sb.length > target.length) break
                 j++
             }
@@ -182,8 +190,18 @@ object SubtitleFill {
             runCatching {
                 val arr = kotlinx.serialization.json.Json.parseToJsonElement(f.readText())
                     as kotlinx.serialization.json.JsonArray
-                _manual.value = arr.mapNotNull {
-                    (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                _manual.value = arr.mapNotNull { el ->
+                    when (el) {
+                        is kotlinx.serialization.json.JsonPrimitive ->
+                            el.content.takeIf { it.isNotBlank() }?.let { ManualEntry(it) }
+                        is kotlinx.serialization.json.JsonObject -> {
+                            val code = el["code"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                            val reason = el["reason"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.orEmpty()
+                            val at = el["at"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toLongOrNull() } ?: 0L
+                            code?.takeIf { it.isNotBlank() }?.let { ManualEntry(it, reason, at) }
+                        }
+                        else -> null
+                    }
                 }
             }
             manualLoaded = true
@@ -201,7 +219,15 @@ object SubtitleFill {
             runCatching {
                 f.parentFile?.mkdirs()
                 val arr = kotlinx.serialization.json.JsonArray(
-                    snapshot.map { kotlinx.serialization.json.JsonPrimitive(it) },
+                    snapshot.map { e ->
+                        kotlinx.serialization.json.JsonObject(
+                            mapOf(
+                                "code" to kotlinx.serialization.json.JsonPrimitive(e.code),
+                                "reason" to kotlinx.serialization.json.JsonPrimitive(e.reason),
+                                "at" to kotlinx.serialization.json.JsonPrimitive(e.at),
+                            ),
+                        )
+                    },
                 )
                 f.writeText(arr.toString())
             }
@@ -210,7 +236,7 @@ object SubtitleFill {
     }
 
     fun removeManual(code: String) {
-        _manual.value = _manual.value - code
+        _manual.value = _manual.value.filterNot { it.code == code }
         saveManual()
     }
 
@@ -232,9 +258,9 @@ object SubtitleFill {
         val list = _manual.value.toList()
         com.javboss.android.core.log.AppLog.i("JavBossFill", "markAllManualNoNeed: " + list.size + " items")
         var n = 0
-        for (code in list) {
+        for (entry in list) {
             runCatching {
-                SubtitleIndex.setNoSubtitle(code, true)
+                SubtitleIndex.setNoSubtitle(entry.code, true)
                 n++
             }
         }
@@ -243,9 +269,15 @@ object SubtitleFill {
 
     /** 重试「待复核」里的全部条目（成功的会从列表移除） */
     fun retryManual(context: Context, intervalMs: Long = 2000L) {
+        // 与 start() 同一把闸：已有任务在跑就别再起第二个（避免同一条被处理两遍）
+        if (job?.isActive == true) return
+        if (!runningFlag.compareAndSet(false, true)) return
+        acquireLocks(context)
         if (_state.value.running) return
         appContext = context.applicationContext
         cancelRequested = false
+        // 通知栏「停止」按钮回调（在通知上点停止 = 调 stop()）
+        com.javboss.android.core.task.TaskForegroundService.onStopRequested = { stop() }
         job = scope.launch {
             runCatching {
                 SubtitleIndex.init(context)
@@ -261,13 +293,13 @@ object SubtitleFill {
                 com.javboss.android.core.task.TaskForegroundService.start(
                     appContext, "重试失败字幕", "正在重新搜索…",
                 )
-                for (code in list) {
+                for (entry in list) {
                     if (cancelRequested) break
-                    _state.value = _state.value.copy(currentCode = code)
+                    _state.value = _state.value.copy(currentCode = entry.code)
                     val before = _state.value.filled
-                    fillOne(code)
+                    fillOne(entry.code)
                     if (_state.value.filled > before) {
-                        _manual.value = _manual.value - code
+                        _manual.value = _manual.value.filterNot { it.code == entry.code }
                         saveManual()
                     }
                     saveState()
@@ -279,19 +311,24 @@ object SubtitleFill {
                     message = "重试完成",
                 )
                 saveState()
-                com.javboss.android.core.task.TaskForegroundService.stop(appContext)
+                finishWithSummary("重试失败字幕", cancelled = cancelRequested)
             }.onFailure { e ->
                 val msg = if (e is kotlinx.coroutines.CancellationException) "已取消"
                 else "重试失败：" + (e.message ?: "未知错误")
                 _state.value = _state.value.copy(running = false, message = msg)
             }
         }
+        job?.invokeOnCompletion { runningFlag.set(false); releaseLocks() }
     }
 
     /**
      * 检查并升级机翻字幕：已安装的字幕若为机翻，且能匹配到人工翻译且番号一致 → 替换（旧文件备份为 active.srt.machine.bak）。
      */
     fun upgradeMachine(context: Context, intervalMs: Long = 2000L) {
+        // 与 start() 同一把闸：已有任务在跑就别再起第二个（避免同一条被处理两遍）
+        if (job?.isActive == true) return
+        if (!runningFlag.compareAndSet(false, true)) return
+        acquireLocks(context)
         if (_state.value.running) return
         appContext = context.applicationContext
         cancelRequested = false
@@ -329,6 +366,7 @@ object SubtitleFill {
                                 recordHistory(code, human.title, false)
                                 _state.value = _state.value.copy(filled = _state.value.filled + 1)
                             }
+        job?.invokeOnCompletion { runningFlag.set(false); releaseLocks() }
                         }
                     }
                     _state.value = _state.value.copy(done = _state.value.done + 1)
@@ -341,7 +379,7 @@ object SubtitleFill {
                     message = "升级检查完成",
                 )
                 saveState()
-                com.javboss.android.core.task.TaskForegroundService.stop(appContext)
+                finishWithSummary("升级机翻字幕", cancelled = cancelRequested)
             }.onFailure { e ->
                 _state.value = _state.value.copy(running = false, message = "升级失败：${e.message}")
             }
@@ -392,12 +430,74 @@ object SubtitleFill {
     /** R9：running 的检查与置位必须原子（原来 check-then-set 之间有竞态，可能同时起两个任务）。 */
     private val runningFlag = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** 应用级保活（不依赖前台服务，服务被系统回收也还能撑一段时间） */
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+
+    fun isRunning(): Boolean = runningFlag.get()
+
+    /** 任务收尾：留一条"已完成/已停止"的结果通知（不自动消失） */
+    private fun finishWithSummary(title: String, cancelled: Boolean) {
+        val st = _state.value
+        val text = buildString {
+            append(if (cancelled) "已停止" else "已完成")
+            append("：成功 ").append(st.filled)
+            if (st.noMatch > 0) append("（无匹配 ").append(st.noMatch).append("）")
+            if (st.failed > 0) append("（失败 ").append(st.failed).append("）")
+            if (st.skipped > 0) append("（跳过 ").append(st.skipped).append("）")
+            append(" · 共 ").append(st.total).append(" 部")
+        }
+        com.javboss.android.core.task.TaskForegroundService.finish(appContext, title, text)
+    }
+
+    private fun acquireLocks(ctx: android.content.Context) {
+        if (wakeLock == null) {
+            wakeLock = runCatching {
+                (ctx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager)
+                    .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "JavBoss:fill")
+                    .apply { setReferenceCounted(false); acquire(4 * 60 * 60 * 1000L) }
+            }.getOrNull()
+        }
+        if (wifiLock == null) {
+            wifiLock = runCatching {
+                @Suppress("DEPRECATION")
+                (ctx.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+                    .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "JavBoss:fill")
+                    .apply { setReferenceCounted(false); acquire() }
+            }.getOrNull()
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+        wifiLock = null
+    }
+
+    /** 电池优化是否已忽略（false = 系统可能挂起我们）；MIUI/HyperOS 上尤其需要关掉限制 */
+    fun batteryRestricted(ctx: android.content.Context): Boolean {
+        val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            ?: return false
+        return !pm.isIgnoringBatteryOptimizations(ctx.packageName)
+    }
+
+    fun isMiuiLike(): Boolean =
+        runCatching { android.os.Build.MANUFACTURER.lowercase().let { it.contains("xiaomi") || it.contains("redmi") } }
+            .getOrDefault(false)
+
     fun start(context: Context, limit: Int = 0, intervalMs: Long = 2000L) {
         com.javboss.android.core.log.AppLog.i("JavBossFill", "start() entered, running=" + _state.value.running)
+        // 双保险：flag 与 job 状态任一表示在跑，都直接忽略（修"停止后立刻开始导致同一条跑两遍"）
+        if (job?.isActive == true) {
+            com.javboss.android.core.log.AppLog.w("JavBossFill", "start() ignored: job still active")
+            return
+        }
         if (!runningFlag.compareAndSet(false, true)) {
             com.javboss.android.core.log.AppLog.w("JavBossFill", "start() ignored: already running")
             return
         }
+        acquireLocks(context)
         // 限速参数夹在 1s~15s，避免 0/负数把字幕源打爆
         val safeInterval = intervalMs.coerceIn(1_000L, 15_000L)
         appContext = context.applicationContext
@@ -477,11 +577,25 @@ object SubtitleFill {
                     },
                 )
 
+                // 通知栏带进度条：总数 / 已完成 / 当前番号（真机反馈：以前后台看不出进度）
+                fun pushProgress() {
+                    val st = _state.value
+                    com.javboss.android.core.task.TaskForegroundService.updateProgress(
+                        appContext,
+                        "批量补齐字幕",
+                        "已完成 " + st.done + " / " + st.total + (if (st.currentCode.isNotBlank()) " · " + st.currentCode else ""),
+                        st.total,
+                        st.done,
+                    )
+                }
+
                 for (code in work) {
                     if (cancelRequested) break
                     _state.value = _state.value.copy(currentCode = code)
+                    pushProgress()
                     com.javboss.android.core.log.AppLog.i("JavBossFill", "processing $code")
                     fillOne(code)
+                    pushProgress()
                     saveState()
                     // 限速：避免字幕源风控
                     delay(safeInterval)
@@ -493,7 +607,7 @@ object SubtitleFill {
                     message = if (cancelRequested) "已停止" else "补齐完成",
                 )
                 saveState()
-                com.javboss.android.core.task.TaskForegroundService.stop(appContext)
+                finishWithSummary("批量补齐字幕", cancelled = cancelRequested)
             }.onFailure { e ->
                 if (e is kotlinx.coroutines.CancellationException) {
                     _state.value = _state.value.copy(
@@ -510,7 +624,12 @@ object SubtitleFill {
                     )
                 }
             }
+        }
+        // 只有"这个 job 真正结束"时才清标志与锁，避免旧任务收尾误清新任务的标志
+        job?.invokeOnCompletion {
             runningFlag.set(false)
+            releaseLocks()
+            com.javboss.android.core.log.AppLog.i("JavBossFill", "job completed, flag released")
         }
     }
 
@@ -523,6 +642,7 @@ object SubtitleFill {
                 "search failed for " + code + ": " + (search.exceptionOrNull()?.message ?: "unknown"),
             )
             _state.value = _state.value.copy(done = _state.value.done + 1, failed = _state.value.failed + 1)
+            addManual(code, "搜索失败（站点不可达/超时）")
             return
         }
         // 严格匹配：番号的字母+数字必须完全一致
@@ -533,27 +653,39 @@ object SubtitleFill {
                 " titles=" + found.take(3).map { it.title.take(28) },
         )
         if (matched.isEmpty()) {
-            addManual(code)
+            addManual(code, "无匹配（站点没有该番号）")
             runCatching { SubtitleIndex.setNoSubtitle(code, true) }
             _state.value = _state.value.copy(done = _state.value.done + 1, noMatch = _state.value.noMatch + 1)
             return
         }
-        // 打分：优先中文、行数/时长比合理的
-        val best = matched.maxByOrNull { score(it, code) } ?: matched.first()
-        val install = AppGraph.subtitle.install(code, best)
-        if (install.isSuccess) {
-            recordHistory(code, best.title, isMachineTranslated(best.title))
-            runCatching { SubtitleIndex.markOnline(code) }
-            _state.value = _state.value.copy(done = _state.value.done + 1, filled = _state.value.filled + 1)
-        } else {
+        // 打分排序：优先中文、行数/时长比合理的；**逐个尝试**，某个候选详情页被限流就换下一个
+        val ranked = matched.sortedByDescending { score(it, code) }
+        var lastError: String? = null
+        for (candidate in ranked.take(3)) {
+            val install = AppGraph.subtitle.install(code, candidate)
+            if (install.isSuccess) {
+                recordHistory(code, candidate.title, isMachineTranslated(candidate.title))
+                runCatching { SubtitleIndex.markOnline(code) }
+                _state.value = _state.value.copy(done = _state.value.done + 1, filled = _state.value.filled + 1)
+                return
+            }
+            val msg = install.exceptionOrNull()?.message ?: "unknown"
+            lastError = msg
             com.javboss.android.core.log.AppLog.w(
                 "JavBossFill",
-                "install failed for " + code + ": " + (install.exceptionOrNull()?.message ?: "unknown"),
+                "install failed for " + code + " [" + candidate.title.take(28) + "]: " + msg,
             )
-            addManual(code)
-            runCatching { SubtitleIndex.setNoSubtitle(code, true) }
-            _state.value = _state.value.copy(done = _state.value.done + 1, failed = _state.value.failed + 1)
+            if (cancelRequested) return
         }
+        val reason = when {
+            lastError == null -> "下载/写入失败"
+            lastError!!.contains("解析下载地址") -> "下载地址解析失败（源站限流，稍后重试）"
+            lastError!!.contains("写入") || lastError!!.contains("No space", true) -> "写入失败（存储空间/权限）"
+            else -> "下载失败：" + lastError!!.take(30)
+        }
+        addManual(code, reason)
+        runCatching { SubtitleIndex.setNoSubtitle(code, true) }
+        _state.value = _state.value.copy(done = _state.value.done + 1, failed = _state.value.failed + 1)
     }
 
     /** 机翻/AI 字幕特征词（命中则视为机翻） */
@@ -626,9 +758,14 @@ object SubtitleFill {
         return s
     }
 
-    private fun addManual(code: String) {
-        if (code in _manual.value) return
-        _manual.value = _manual.value + code
+    private fun addManual(code: String, reason: String) {
+        val existing = _manual.value.firstOrNull { it.code == code }
+        _manual.value = if (existing == null) {
+            _manual.value + ManualEntry(code, reason, System.currentTimeMillis())
+        } else {
+            // 已有则更新原因（重试后又失败 → 换成最新原因）
+            _manual.value.map { if (it.code == code) ManualEntry(code, reason, System.currentTimeMillis()) else it }
+        }
         saveManual()
     }
 }

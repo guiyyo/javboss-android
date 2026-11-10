@@ -15,6 +15,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.SkipNext
@@ -76,6 +80,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -131,6 +136,13 @@ fun PlayerScreen(
     var speedMenuOpen by remember { mutableStateOf(false) }
     var gestureHint by remember { mutableStateOf<String?>(null) }
     var showSubtitle by remember { mutableStateOf(false) }
+    // C4 睡眠定时：到点自动暂停（0 = 关闭）
+    // 字幕样式：本次播放的临时覆盖（null = 跟设置里的全局默认）
+    var subFontLocal by remember { mutableStateOf<Float?>(null) }
+    var subBgLocal by remember { mutableStateOf<Float?>(null) }
+    var sleepAtMs by remember { mutableStateOf(0L) }
+    var sleepLabel by remember { mutableStateOf("") }
+    var sleepDialog by remember { mutableStateOf(false) }
     var showPicker by remember { mutableStateOf(false) }
     var subtitlePosMs by remember { mutableStateOf(0L) }
     var skippedMarked by remember { mutableStateOf(false) }
@@ -341,9 +353,44 @@ fun PlayerScreen(
             )
         }
 
+        val subPrefs by AppGraph.settings.uiPrefs.collectAsState(
+            initial = com.javboss.android.data.settings.UiPrefs(),
+        )
+        val subFontScale = (subFontLocal ?: subPrefs.subtitleFontScale).coerceIn(0.8f, 1.6f)
+        val subBgAlpha = (subBgLocal ?: subPrefs.subtitleBgAlpha).coerceIn(0f, 1f)
+
+        // 睡眠定时剩余时间提示（左上角，仅控制条可见时）
+        if (sleepAtMs > 0L && controlsVisible) {
+            val left = ((sleepAtMs - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+            Text(
+                "睡眠定时 " + (left / 60) + ":" + (left % 60).toString().padStart(2, '0'),
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 20.dp, top = 18.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+
         // 自绘字幕：偏移即时生效，不重建播放器（不会黑屏）
         // 控制条可见时字幕上移（在进度条上方），隐藏时贴底
-        val subtitleBottom by androidx.compose.animation.core.animateDpAsState(
+        // 睡眠定时到点 → 暂停
+    LaunchedEffect(sleepAtMs) {
+        if (sleepAtMs <= 0L) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            if (System.currentTimeMillis() >= sleepAtMs) {
+                vm.pause()
+                sleepAtMs = 0L
+                sleepLabel = ""
+                break
+            }
+        }
+    }
+
+    val subtitleBottom by androidx.compose.animation.core.animateDpAsState(
             targetValue = if (controlsVisible) 104.dp else 22.dp,
             animationSpec = androidx.compose.animation.core.tween(180),
             label = "subtitleBottom",
@@ -370,10 +417,15 @@ fun PlayerScreen(
                             text,
                             color = Color.White,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            style = MaterialTheme.typography.bodyMedium,
+                            // C3 字幕样式：字号倍数 + 背景不透明度（设置里可调，全局默认）
+                            fontSize = (17f * subFontScale).sp,
+                            lineHeight = (23f * subFontScale).sp,
                             modifier = Modifier
-                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .background(
+                                    Color.Black.copy(alpha = subBgAlpha),
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                         )
                     }
                 }
@@ -523,7 +575,9 @@ fun PlayerScreen(
 
                     Column(
                         modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                            // 平板按钮多，允许滚动；不设高度上限，避免按钮被裁掉
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
                             .padding(vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -533,6 +587,7 @@ fun PlayerScreen(
                         PlayerAction("截帧", Icons.Filled.PhotoCamera) { vm.captureFrame(context) }
                         PlayerAction("截图页", Icons.Filled.Collections) { onOpenScreenshots() }
                         PlayerAction("字幕", Icons.Filled.Subtitles) { showSubtitle = true }
+                        PlayerAction("睡眠定时", Icons.Filled.Bedtime) { sleepDialog = true }
                         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                             PlayerAction("画中画", Icons.Filled.PictureInPictureAlt) {
                                 val activity = context as? android.app.Activity ?: return@PlayerAction
@@ -656,6 +711,41 @@ fun PlayerScreen(
         }
 
 
+        // 睡眠定时选择
+        if (sleepDialog) {
+            val remainingMin = ((durationMs - positionMs) / 60000L).coerceAtLeast(1L)
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { sleepDialog = false },
+                title = { Text("睡眠定时") },
+                text = {
+                    androidx.compose.foundation.layout.Column {
+                        fun set(min: Long, label: String) {
+                            sleepAtMs = System.currentTimeMillis() + min * 60_000L
+                            sleepLabel = label
+                            sleepDialog = false
+                        }
+                        listOf(
+                            15L to "15 分钟后暂停",
+                            30L to "30 分钟后暂停",
+                            60L to "60 分钟后暂停",
+                            90L to "90 分钟后暂停",
+                            remainingMin to ("播完本片（约 " + remainingMin + " 分钟）"),
+                        ).forEach { pair ->
+                            TextButton(
+                                onClick = { set(pair.first, pair.second) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(pair.second, modifier = Modifier.fillMaxWidth()) }
+                        }
+                        TextButton(
+                            onClick = { sleepAtMs = 0L; sleepLabel = ""; sleepDialog = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("关闭定时", modifier = Modifier.fillMaxWidth()) }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { sleepDialog = false }) { Text("取消") } },
+            )
+        }
+
         if (showSubtitle) {
             Box(Modifier.fillMaxSize()) {
                 val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -676,7 +766,11 @@ fun PlayerScreen(
                     usingEmbedded = vm.state.usingEmbeddedSubtitle,
                     skipped = skippedMarked,
                     onDismiss = { showSubtitle = false },
-                    onShift = { delta -> vm.shiftSubtitleOffset(delta) },
+                    fontScale = subFontScale,
+                bgAlpha = subBgAlpha,
+                onFontScale = { subFontLocal = it },
+                onBgAlpha = { subBgLocal = it },
+                onShift = { delta -> vm.shiftSubtitleOffset(delta) },
                     onResetOffset = { vm.resetSubtitleOffset() },
                     onDetach = {
                         scope.launch {
@@ -801,7 +895,8 @@ private fun format(ms: Long): String {
 
 @Composable
 private fun PlayerAction(label: String, icon: ImageVector, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(38.dp)) {
-        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(19.dp))
+    // 只显示图标（按用户要求去掉文字标签）；保留外层深色底保证浅色画面上也看得见
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp)) {
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(22.dp))
     }
 }

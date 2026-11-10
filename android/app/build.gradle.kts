@@ -29,8 +29,8 @@ android {
         applicationId = "com.javboss.android"
         minSdk = if (compatMode) 24 else 22
         targetSdk = 36
-        versionCode = 142
-        versionName = "0.37.0"
+        versionCode = 154
+        versionName = "0.40.0"
         ndk {
             // 电视盒子多为 32 位（armeabi-v7a），手机多为 64 位（arm64-v8a）；两个都打进去，同一个包两端可装
             abiFilters += if (compatMode) {
@@ -131,6 +131,7 @@ dependencies {
 
     // 图片
     implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("io.coil-kt:coil-gif:2.7.0")
 
     // 播放（Media3 / ExoPlayer）

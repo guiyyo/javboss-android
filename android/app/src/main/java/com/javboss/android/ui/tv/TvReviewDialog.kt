@@ -90,15 +90,15 @@ fun TvReviewDialog(onDismiss: () -> Unit) {
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    manual.take(120).forEach { code ->
+                    manual.take(120).forEach { entry ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TvFocusable(
                                 onClick = {
-                                    candidateCode = code
+                                    candidateCode = entry.code
                                     loading = true
                                     candidates = emptyList()
                                     reviewScope.launch(Dispatchers.IO) {
-                                        val r = AppGraph.subtitle.searchOnline(code)
+                                        val r = AppGraph.subtitle.searchOnline(entry.code)
                                         candidates = r.getOrNull().orEmpty()
                                         loading = false
                                     }
@@ -106,11 +106,20 @@ fun TvReviewDialog(onDismiss: () -> Unit) {
                                 shape = RoundedCornerShape(6.dp),
                                 flat = true,
                             ) {
-                                Text(code, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp))
+                                Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(entry.code)
+                                    if (entry.reason.isNotBlank()) {
+                                        Text(
+                                            entry.reason,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             }
                             TvFocusable(
                                 onClick = {
-                                    reviewScope.launch(Dispatchers.IO) { SubtitleFill.markNoNeed(code) }
+                                    reviewScope.launch(Dispatchers.IO) { SubtitleFill.markNoNeed(entry.code) }
                                 },
                                 shape = RoundedCornerShape(6.dp),
                                 flat = true,
@@ -123,7 +132,7 @@ fun TvReviewDialog(onDismiss: () -> Unit) {
                                 )
                             }
                             TvFocusable(
-                                onClick = { SubtitleFill.removeManual(code) },
+                                onClick = { SubtitleFill.removeManual(entry.code) },
                                 shape = RoundedCornerShape(6.dp),
                                 flat = true,
                             ) {

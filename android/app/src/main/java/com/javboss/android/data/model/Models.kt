@@ -480,3 +480,98 @@ data class DownloaderSettings(
     @SerialName("remote_folder") val remoteFolder: String = "",
     @SerialName("token_configured") val tokenConfigured: Boolean = false,
 )
+
+/* ============ 上游 2.1.4 / 2.1.5 同步：目录浏览 / 垃圾清理 / 整理 / 服务器更新 ============ */
+
+/** GET videos/directories 的一项：相对路径 + 直挂视频数。 */
+@kotlinx.serialization.Serializable
+data class VideoDirectoryItem(
+    @kotlinx.serialization.SerialName("directory_id") val directoryId: Long = 0,
+    val path: String = "",
+    val videos: List<String> = emptyList(),
+    @kotlinx.serialization.SerialName("video_count") val videoCount: Int = 0,
+) {
+    /** 末级目录名（用于列表展示） */
+    val leaf: String get() = if (path == ".") "根目录（全部文件）" else path.substringAfterLast('/').ifBlank { path }
+    val depth: Int get() = if (path.isBlank()) 0 else path.count { it == '/' } + 1
+}
+
+@kotlinx.serialization.Serializable
+data class VideoDirectoriesResponse(
+    @kotlinx.serialization.SerialName("directory_paths") val directoryPaths: Map<String, String> = emptyMap(),
+    val items: List<VideoDirectoryItem> = emptyList(),
+)
+
+/** 垃圾清理扫描选项（POST directories/{id}/cleanup/preview）。 */
+@kotlinx.serialization.Serializable
+data class CleanupOptions(
+    @kotlinx.serialization.SerialName("include_system") val includeSystem: Boolean = false,
+    @kotlinx.serialization.SerialName("include_misc") val includeMisc: Boolean = true,
+    @kotlinx.serialization.SerialName("include_torrents") val includeTorrents: Boolean = true,
+    @kotlinx.serialization.SerialName("include_shortcuts") val includeShortcuts: Boolean = true,
+    @kotlinx.serialization.SerialName("include_ad_images") val includeAdImages: Boolean = true,
+    @kotlinx.serialization.SerialName("include_downloads") val includeDownloads: Boolean = true,
+)
+
+@kotlinx.serialization.Serializable
+data class CleanupFile(
+    val path: String = "",
+    val size: Long = 0,
+    val modified: String = "",
+    val reason: String = "",
+)
+
+@kotlinx.serialization.Serializable
+data class CleanupIssue(
+    val path: String = "",
+    val reason: String = "",
+)
+
+@kotlinx.serialization.Serializable
+data class CleanupPreview(
+    @kotlinx.serialization.SerialName("root_path") val rootPath: String = "",
+    val files: List<CleanupFile> = emptyList(),
+    val issues: List<CleanupIssue> = emptyList(),
+    val truncated: Boolean = false,
+) {
+    val totalBytes: Long get() = files.sumOf { it.size }
+}
+
+@kotlinx.serialization.Serializable
+data class CleanupRunRequest(
+    @kotlinx.serialization.SerialName("root_path") val rootPath: String = "",
+    val files: List<CleanupFile> = emptyList(),
+)
+
+@kotlinx.serialization.Serializable
+data class CleanupResult(
+    val deleted: List<String> = emptyList(),
+    @kotlinx.serialization.SerialName("deleted_bytes") val deletedBytes: Long = 0,
+    val issues: List<CleanupIssue> = emptyList(),
+)
+
+/** 目录整理（POST directories/{id}/process）。 */
+@kotlinx.serialization.Serializable
+data class ProcessDirectoryRequest(
+    val mode: String = "organize",
+    val layout: String = "",
+    @kotlinx.serialization.SerialName("overwrite_nfo") val overwriteNfo: Boolean = false,
+    @kotlinx.serialization.SerialName("target_folder") val targetFolder: String = "",
+    @kotlinx.serialization.SerialName("export_fanart") val exportFanart: Boolean = false,
+)
+
+/** 服务器自更新状态（GET system/update）。 */
+@kotlinx.serialization.Serializable
+data class ServerUpdateStatus(
+    @kotlinx.serialization.SerialName("current_version") val currentVersion: String = "",
+    @kotlinx.serialization.SerialName("latest_version") val latestVersion: String = "",
+    val available: Boolean = false,
+    @kotlinx.serialization.SerialName("can_install") val canInstall: Boolean = false,
+    @kotlinx.serialization.SerialName("disabled_reason") val disabledReason: String = "",
+    val phase: String = "",
+    @kotlinx.serialization.SerialName("release_url") val releaseUrl: String = "",
+    val notes: String = "",
+    val error: String = "",
+    @kotlinx.serialization.SerialName("downloaded_bytes") val downloadedBytes: Long = 0,
+    @kotlinx.serialization.SerialName("total_bytes") val totalBytes: Long = 0,
+)

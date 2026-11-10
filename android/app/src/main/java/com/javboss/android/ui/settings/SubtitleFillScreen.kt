@@ -115,6 +115,17 @@ fun SubtitleFillScreen(onBack: () -> Unit) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // 后台被系统挂起是"补到一半不动"的主因，这里明确写出来（含小米路径）
+        Text(
+            "⚠ 后台继续跑需要把系统「省电策略」设为「无限制」：\n" +
+                "小米/红米：设置 → 应用管理 → JavBoss → 省电策略 → 无限制，并允许「自启动」；\n" +
+                "其它品牌：设置 → 电池 → 应用耗电管理 → 允许后台活动。\n" +
+                "否则切到后台几分钟后会被系统挂起，表现就是进度不动。",
+            style = MaterialTheme.typography.labelSmall,
+            color = androidx.compose.ui.graphics.Color(0xFFFFB74D),
+            modifier = Modifier.padding(start = 4.dp, end = 8.dp),
+        )
         Text(
             "进度 ${state.done}/${state.total} · 成功 ${state.filled} · 跳过 ${state.skipped} · 无匹配 ${state.noMatch} · 失败 ${state.failed}",
             style = MaterialTheme.typography.bodySmall,
@@ -154,26 +165,35 @@ fun SubtitleFillScreen(onBack: () -> Unit) {
                 }
             }
             // 纯文本列表，不显示海报；每行：番号 + 两个操作
-            manual.take(200).forEach { code ->
+            manual.take(200).forEach { entry ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(code, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.code, style = MaterialTheme.typography.bodyMedium)
+                        if (entry.reason.isNotBlank()) {
+                            Text(
+                                entry.reason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
                     TextButton(onClick = {
-                        candidateFor = code
+                        candidateFor = entry.code
                         loadingCandidates = true
                         candidates = emptyList()
                         scope.launch {
-                            val r = com.javboss.android.di.AppGraph.subtitle.searchOnline(code)
+                            val r = com.javboss.android.di.AppGraph.subtitle.searchOnline(entry.code)
                             candidates = r.getOrNull().orEmpty()
                             loadingCandidates = false
                         }
                     }) { Text("查看候选") }
                     TextButton(onClick = {
-                        scope.launch { SubtitleFill.markNoNeed(code) }
+                        scope.launch { SubtitleFill.markNoNeed(entry.code) }
                     }) { Text("无需字幕") }
-                    TextButton(onClick = { SubtitleFill.removeManual(code) }) { Text("忽略") }
+                    TextButton(onClick = { SubtitleFill.removeManual(entry.code) }) { Text("忽略") }
                 }
             }
             if (manual.size > 200) {

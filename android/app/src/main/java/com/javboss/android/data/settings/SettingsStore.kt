@@ -135,6 +135,8 @@ class SettingsStore(private val context: Context) {
             netProxyPort = p[UiPrefsKeys.NET_PROXY_PORT] ?: 7890,
             netProxyType = p[UiPrefsKeys.NET_PROXY_TYPE] ?: "http",
             subtitleChineseOnly = p[UiPrefsKeys.SUBTITLE_CHINESE_ONLY] ?: true,
+            subtitleFontScale = p[UiPrefsKeys.SUBTITLE_FONT_SCALE] ?: 1.0f,
+            subtitleBgAlpha = p[UiPrefsKeys.SUBTITLE_BG_ALPHA] ?: 0.45f,
             subtitleLangOrder = p[UiPrefsKeys.SUBTITLE_LANG_ORDER] ?: "zh-Hans,zh-Hant,zh",
             autoCheckUpdate = p[UiPrefsKeys.AUTO_CHECK_UPDATE] ?: true,
             updateMirror = com.javboss.android.core.update.UpdateSecurity
@@ -192,6 +194,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setSubtitleLangOrder(value: String) =
         context.dataStore.edit { it[UiPrefsKeys.SUBTITLE_LANG_ORDER] = value }
+
+    suspend fun setSubtitleFontScale(value: Float) =
+        context.dataStore.edit { it[UiPrefsKeys.SUBTITLE_FONT_SCALE] = value.coerceIn(0.8f, 1.6f) }
+
+    suspend fun setSubtitleBgAlpha(value: Float) =
+        context.dataStore.edit { it[UiPrefsKeys.SUBTITLE_BG_ALPHA] = value.coerceIn(0f, 1f) }
 
     suspend fun setSubtitleChineseOnly(value: Boolean) =
         context.dataStore.edit { it[UiPrefsKeys.SUBTITLE_CHINESE_ONLY] = value }
@@ -454,6 +462,8 @@ class SettingsStore(private val context: Context) {
             prefs[UiPrefsKeys.NET_PROXY_PORT] = p.netProxyPort
             prefs[UiPrefsKeys.NET_PROXY_TYPE] = p.netProxyType
             prefs[UiPrefsKeys.SUBTITLE_CHINESE_ONLY] = p.subtitleChineseOnly
+            prefs[UiPrefsKeys.SUBTITLE_FONT_SCALE] = p.subtitleFontScale
+            prefs[UiPrefsKeys.SUBTITLE_BG_ALPHA] = p.subtitleBgAlpha
             prefs[UiPrefsKeys.SUBTITLE_LANG_ORDER] = p.subtitleLangOrder
             prefs[UiPrefsKeys.AUTO_CHECK_UPDATE] = p.autoCheckUpdate
             prefs[UiPrefsKeys.UPDATE_MIRROR] =

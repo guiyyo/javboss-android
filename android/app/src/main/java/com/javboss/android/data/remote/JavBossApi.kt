@@ -405,6 +405,8 @@ interface JavBossApi {
         @Query("tags") tags: String? = null,
         @Query("hide_jav") hideJav: Boolean? = null,
         @Query("seed") seed: Long? = null,
+        @Query("directory_id") directoryId: Long? = null,
+        @Query("subdirectory") subdirectory: String? = null,
     ): Page<VideoRow>
 
     @GET("videos/{id}")
@@ -547,6 +549,44 @@ interface JavBossApi {
 
     @PUT("downloader/settings")
     suspend fun updateDownloaderSettings(@Body body: JsonElement): DownloaderSettings
+
+    /* ------------------------------------------------- 视频子目录（上游 2.1.4） */
+
+    @GET("videos/directories")
+    suspend fun videoDirectories(): com.javboss.android.data.model.VideoDirectoriesResponse
+
+    /* --------------------------------------------- 目录垃圾清理（上游 2.1.5） */
+
+    @POST("directories/{id}/cleanup/preview")
+    suspend fun cleanupPreview(
+        @Path("id") id: Long,
+        @Body body: com.javboss.android.data.model.CleanupOptions,
+    ): com.javboss.android.data.model.CleanupPreview
+
+    @POST("directories/{id}/cleanup")
+    suspend fun cleanupRun(
+        @Path("id") id: Long,
+        @Body body: com.javboss.android.data.model.CleanupRunRequest,
+    ): com.javboss.android.data.model.CleanupResult
+
+    /* ------------------------------------------------ 目录整理（上游 2.1.5） */
+
+    @POST("directories/{id}/process")
+    suspend fun processDirectory(
+        @Path("id") id: Long,
+        @Body body: com.javboss.android.data.model.ProcessDirectoryRequest,
+    )
+
+    /* ------------------------------------------ 服务器自更新（上游 2.1.4） */
+
+    @GET("system/update")
+    suspend fun serverUpdateStatus(): com.javboss.android.data.model.ServerUpdateStatus
+
+    @POST("system/update/check")
+    suspend fun serverUpdateCheck(): com.javboss.android.data.model.ServerUpdateStatus
+
+    @POST("system/update/install")
+    suspend fun serverUpdateInstall(): com.javboss.android.data.model.ServerUpdateStatus
 
     @GET("system/resources")
     suspend fun resources(): ResourceSnapshot

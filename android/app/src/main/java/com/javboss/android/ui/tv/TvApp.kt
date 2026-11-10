@@ -123,6 +123,13 @@ private enum class TvTab(val label: String) {
 /** TV 入口：先做登录状态判定，未登录显示 TV 登录页。 */
 @Composable
 fun TvAppRoot() {
+    // 扫码配置服务：电视 UI 启动即常开（端口整个应用生命周期不变）
+    val lanCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.javboss.android.ui.tv.TvLanRuntime.startOnce(lanCtx)
+        }
+    }
     val loginVm: com.javboss.android.ui.auth.LoginViewModel =
         androidx.lifecycle.viewmodel.compose.viewModel()
     var authed by remember { mutableStateOf<Boolean?>(null) }
@@ -661,6 +668,48 @@ private fun TvJavGridScreen(
             onRandom = { vm.randomTen(randomFillColumns * 4) },
             filterFocus = filterBtnFocus,
         )
+        // 搜索历史（与手机端一致：搜索框为空时出现，点一下即搜）
+        if (searchText.isBlank()) {
+            val tvHistory by com.javboss.android.di.AppGraph.settings.searchHistory
+                .collectAsState(initial = emptyList())
+            if (tvHistory.isNotEmpty()) {
+                androidx.compose.foundation.layout.FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    tvHistory.take(8).forEach { h ->
+                        TvFocusable(
+                            onClick = {
+                                searchText = h
+                                vm.applySearch(h)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            outlined = true,
+                        ) {
+                            Text(
+                                h,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                    TvFocusable(
+                        onClick = { vm.clearSearchHistory() },
+                        shape = RoundedCornerShape(8.dp),
+                        flat = true,
+                    ) {
+                        Text(
+                            "清空历史",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         // 排序 / 观看状态（与手机端一致的常用组合）
         androidx.compose.foundation.layout.FlowRow(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
@@ -830,6 +879,18 @@ class TvGridViewModel : ViewModel() {
         val normalized = com.javboss.android.core.text.SearchText.forSearch(text)
         if (query.search == normalized) return
         applyQuery(query.copy(search = normalized))
+        // 与手机端一致：记入搜索历史（电视输入慢，历史更有用）
+        if (normalized.isNotBlank()) {
+            viewModelScope.launch {
+                runCatching { com.javboss.android.di.AppGraph.settings.addSearchHistory(normalized) }
+            }
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            runCatching { com.javboss.android.di.AppGraph.settings.clearSearchHistory() }
+        }
     }
 
     /** 盲盒（B1）：随机 seed + 当前筛选，取一条交给调用方打开。 */
@@ -970,6 +1031,13 @@ private fun TvSettingsScreen(onLogout: () -> Unit) {
     var tvSpeedTesting by remember { mutableStateOf(false) }
     var tvSpeedMsg by remember { mutableStateOf<String?>(null) }
     // 字幕代理弹窗（TV 端统一入口）
+    // 手机扫码配置（局域网端口）
+    var lanConfigOpen by remember { mutableStateOf(false) }
+    // 服务实例由 TvApp 根持有（端口常开），这里只取 URL
+    val lanServer = com.javboss.android.ui.tv.TvLanRuntime.server
+    val lanConfigUrl by com.javboss.android.ui.tv.TvLanRuntime.url.collectAsState()
+    val lanConfigHint by com.javboss.android.ui.tv.TvLanRuntime.hint.collectAsState()
+
     var tvProxyDialogOpen by remember { mutableStateOf(false) }
     var tvFillDialogOpen by remember { mutableStateOf(false) }
 
@@ -989,6 +1057,15 @@ private fun TvSettingsScreen(onLogout: () -> Unit) {
     ) {
         item {
             Text("设置", style = MaterialTheme.typography.headlineSmall)
+        }
+        // 手机扫码配置：放在最顶上（电视上用遥控器改设置太费劲）
+        item {
+            TvSettingRow(
+                label = "手机扫码配置",
+                value = if (lanConfigOpen) "已开启，手机上操作" else "手机改所有设置（实时生效）",
+            ) {
+                lanConfigOpen = true
+            }
         }
         item { TvSectionHeader("连接") }
         item {
@@ -1033,6 +1110,44 @@ private fun TvSettingsScreen(onLogout: () -> Unit) {
             }
         }
         item { TvSectionHeader("字幕") }
+        item {
+            TvSettingRow(
+                "字幕样式 · 字号",
+                when {
+                    prefs.subtitleFontScale < 0.95f -> "小（0.85×）"
+                    prefs.subtitleFontScale < 1.15f -> "标准（1.0×）"
+                    prefs.subtitleFontScale < 1.4f -> "大（1.25×）"
+                    else -> "特大（1.5×）"
+                },
+            ) {
+                val next = when {
+                    prefs.subtitleFontScale < 0.95f -> 1.0f
+                    prefs.subtitleFontScale < 1.15f -> 1.25f
+                    prefs.subtitleFontScale < 1.4f -> 1.5f
+                    else -> 0.85f
+                }
+                scope.launch { AppGraph.settings.setSubtitleFontScale(next) }
+            }
+        }
+        item {
+            TvSettingRow(
+                "字幕样式 · 背景",
+                when {
+                    prefs.subtitleBgAlpha < 0.1f -> "无背景"
+                    prefs.subtitleBgAlpha < 0.4f -> "淡（30%）"
+                    prefs.subtitleBgAlpha < 0.6f -> "中（45%）"
+                    else -> "浓（70%）"
+                },
+            ) {
+                val next = when {
+                    prefs.subtitleBgAlpha < 0.1f -> 0.30f
+                    prefs.subtitleBgAlpha < 0.4f -> 0.45f
+                    prefs.subtitleBgAlpha < 0.6f -> 0.70f
+                    else -> 0.0f
+                }
+                scope.launch { AppGraph.settings.setSubtitleBgAlpha(next) }
+            }
+        }
         item {
             TvSettingRow(
                 "字幕代理",
@@ -1342,6 +1457,14 @@ private fun TvSettingsScreen(onLogout: () -> Unit) {
         }
     }
 
+    // 手机扫码配置浮层（自带 BackHandler，BACK 只关浮层）
+    if (lanConfigOpen) {
+        TvLanConfigOverlay(
+            url = lanConfigUrl,
+            hint = lanConfigHint,
+            onClose = { lanConfigOpen = false },
+        )
+    }
     if (tvProxyDialogOpen) {
         TvSubtitleProxyDialog(onDismiss = { tvProxyDialogOpen = false }, prefs = prefs)
     }

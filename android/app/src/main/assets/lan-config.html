@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>JavBoss TV 设置</title>
+<style>
+  :root { --bg:#12121a; --card:#1c1c26; --card2:#262632; --fg:#e8e8ef; --dim:#9a9aa8;
+          --dim2:#7c7c8c; --line:#3a3a4a; --accent:#8ab4f8; --ok:#7ee787; --err:#ff7b72; }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f5f8; --card:#fff; --card2:#eef0f5; --fg:#1a1a22; --dim:#5c5c6b;
+            --dim2:#7c7c8c; --line:#d5d7de; --accent:#1a56c4; --ok:#1a7f37; --err:#c1121f; }
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--fg); }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+         font-size:15px; line-height:1.45; padding:0 14px calc(40px + env(safe-area-inset-bottom)); }
+  .top { position:sticky; top:0; z-index:5; margin:0 -14px 10px; padding:12px 14px 8px;
+         background:var(--bg); border-bottom:1px solid var(--line); }
+  h1 { font-size:18px; margin:0 0 2px; }
+  .sub { color:var(--dim); font-size:12.5px; margin:0; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+  .list { max-width:900px; margin:0 auto; }
+  h2 { font-size:12px; letter-spacing:.08em; color:var(--accent); margin:18px 0 6px; padding-left:4px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .row { display:flex; align-items:center; gap:12px; padding:13px 14px; border-top:1px solid var(--line); }
+  .row:first-child { border-top:none; }
+  .row:active { background:var(--card2); }
+  .row .t { flex:1; min-width:0; }
+  .row .lbl { font-size:15px; }
+  .row .val { color:var(--dim); font-size:12.5px; margin-top:2px; word-break:break-all; }
+  .row .arrow { color:var(--dim2); font-size:18px; }
+  .row.act .lbl { color:var(--accent); }
+  /* 弹层 */
+  .sheet { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-end; z-index:20; }
+  .sheet .box { background:var(--card); color:var(--fg); width:100%; max-height:86vh; overflow:auto;
+                border-radius:16px 16px 0 0; padding:14px; }
+  .sheet h3 { margin:0 0 10px; font-size:16px; }
+  .fld { margin-bottom:12px; }
+  .fld label { display:block; font-size:13px; color:var(--dim); margin-bottom:4px; }
+  .fld input[type=text], .fld input[type=number], .fld select {
+    width:100%; padding:10px; border-radius:10px; border:1px solid var(--line);
+    background:var(--card2); color:var(--fg); font-size:15px; }
+  .fld input[type=checkbox] { width:24px; height:24px; }
+  .fld .hint { color:var(--dim2); font-size:12px; margin-top:3px; }
+  .btns { display:flex; gap:10px; margin-top:8px; }
+  button { font:inherit; border-radius:10px; border:1px solid var(--line); background:var(--card2);
+           color:var(--fg); padding:10px 14px; min-height:42px; }
+  button.primary { background:var(--accent); color:#0b0b12; border-color:var(--accent); font-weight:600; }
+  button:disabled { opacity:.6; }
+  pre.log { white-space:pre-wrap; word-break:break-all; font-size:12px; max-height:46vh; overflow:auto;
+            background:var(--card2); padding:10px; border-radius:10px; }
+  @media (min-width:760px) {
+    body { padding:0 24px 40px; }
+    .top { margin:0 -24px 12px; padding-left:24px; padding-right:24px; }
+    .sheet { align-items:center; justify-content:center; }
+    .sheet .box { max-width:640px; border-radius:16px; max-height:80vh; }
+  }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>JavBoss TV 设置</h1>
+  <p class="sub" id="stat">连接中…</p>
+</div>
+<div class="list" id="app"></div>
+<p class="sub" style="max-width:900px;margin:18px auto 0">
+  这里的条目和电视上的「设置」页一一对应（同样的分组、同样的顺序、同样的弹窗）。
+  改动立即在电视上生效。
+</p>
+<script>
+var TOKEN = "__TOKEN__";
+var stat = document.getElementById("stat");
+var MIRROR = { groups: [] };
+
+function setStat(t, cls) { stat.textContent = t; stat.className = "sub " + (cls || ""); }
+
+function post(key, value) {
+  return fetch("/api/settings?t=" + TOKEN, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: key + "=" + encodeURIComponent(value)
+  }).then(function (r) { return r.json(); });
+}
+
+function act(name, params) {
+  var body = "name=" + encodeURIComponent(name);
+  if (params) for (var k in params) body += "&" + k + "=" + encodeURIComponent(params[k]);
+  return fetch("/api/action?t=" + TOKEN, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body
+  }).then(function (r) { return r.json(); });
+}
+
+function refresh() {
+  return fetch("/api/tv/mirror?t=" + TOKEN, { cache: "no-store" })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      MIRROR = j;
+      render();
+      setStat("已连接电视 · 点条目打开对应弹窗", "ok");
+    })
+    .catch(function () { setStat("连接电视失败，正在重试…", "err"); });
+}
+
+function render() {
+  var app = document.getElementById("app");
+  app.innerHTML = "";
+  (MIRROR.groups || []).forEach(function (g) {
+    var h = document.createElement("h2");
+    h.textContent = g.name;
+    app.appendChild(h);
+    var card = document.createElement("div");
+    card.className = "card";
+    (g.rows || []).forEach(function (r) {
+      var row = document.createElement("div");
+      row.className = "row" + (r.kind === "action" ? " act" : "");
+      var t = document.createElement("div");
+      t.className = "t";
+      var l = document.createElement("div");
+      l.className = "lbl";
+      l.textContent = r.label;
+      t.appendChild(l);
+      if (r.value) {
+        var v = document.createElement("div");
+        v.className = "val";
+        v.textContent = r.value;
+        t.appendChild(v);
+      }
+      row.appendChild(t);
+      var arrow = document.createElement("div");
+      arrow.className = "arrow";
+      arrow.textContent = (r.kind === "readonly") ? "" : "›";
+      row.appendChild(arrow);
+      row.onclick = function () { onRow(r); };
+      card.appendChild(row);
+    });
+    app.appendChild(card);
+  });
+}
+
+function onRow(r) {
+  if (r.kind === "readonly") return;
+  if (r.kind === "toggle") {
+    var next = nextToggle(r);
+    post(r.key, next).then(function (j) {
+      if (j.err) setStat("未保存：" + j.err, "err"); else { setStat("已保存 · " + r.label, "ok"); refresh(); }
+    });
+    return;
+  }
+  if (r.kind === "cycle") { cycleRow(r); return; }
+  if (r.kind === "action") { runAction(r.key, r.label); return; }
+  if (r.kind === "submenu") { openSheet(r); return; }
+}
+
+function nextToggle(r) {
+  // 直接按后端给的真实值取反，不再靠中文文案猜
+  var raw = (r.raw || "").toLowerCase();
+  return raw === "true" ? "false" : "true";
+}
+
+function cycleRow(r) {
+  var cyc = r.cycle || [];
+  if (!cyc.length) return;
+  // 用后端给的真实值（raw）定位当前档位；数值比较，避免 "1.0" vs "1" 这种坑
+  var rawNum = parseFloat(r.raw);
+  var cur = -1;
+  for (var i = 0; i < cyc.length; i++) {
+    if (Math.abs(parseFloat(cyc[i]) - rawNum) < 0.001) { cur = i; break; }
+  }
+  if (cur < 0) cur = 0;
+  var next = cyc[(cur + 1) % cyc.length];
+  post(r.key, next).then(function (j) {
+    if (j.err) setStat("未保存：" + j.err, "err"); else { setStat("已保存 · " + r.label, "ok"); refresh(); }
+  });
+}
+
+function runAction(key, label) {
+  setStat("执行中：" + label + "…");
+  act(key).then(function (j) {
+    if (j.err) { setStat(j.err, "err"); return; }
+    if (j.download) { download(j.download); setStat("已开始下载：" + (j.download.filename || ""), "ok"); return; }
+    if (j.url) { window.open(j.url, "_blank"); setStat("已打开链接", "ok"); return; }
+    if (j.text) { showLog(label, j.text); return; }
+    setStat(j.msg || "完成", "ok");
+    refresh();
+  }).catch(function () { setStat("执行失败", "err"); });
+}
+
+function download(d) {
+  var blob;
+  if (d.encoding === "base64") {
+    var bin = atob(d.content), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    blob = new Blob([arr], { type: d.mime || "application/octet-stream" });
+  } else {
+    blob = new Blob([d.content], { type: d.mime || "text/plain" });
+  }
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = d.filename || "download.txt";
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/* ---------------- 二级菜单（和电视上的弹窗一一对应） ---------------- */
+function openSheet(r) {
+  var mask = document.createElement("div");
+  mask.className = "sheet";
+  mask.onclick = function (e) { if (e.target === mask) mask.remove(); };
+  var box = document.createElement("div");
+  box.className = "box";
+  var h = document.createElement("h3");
+  h.textContent = r.label;
+  box.appendChild(h);
+
+  var inputs = {};
+  if (r.key === "actionLog") {
+    var pre = document.createElement("pre");
+    pre.className = "log";
+    pre.textContent = "读取中…";
+    box.appendChild(pre);
+    act("actionLog").then(function (j) {
+      pre.textContent = j.text || j.err || "(空)";
+    });
+    var row = document.createElement("div");
+    row.className = "btns";
+    var copy = document.createElement("button");
+    copy.textContent = "复制全文";
+    copy.onclick = function () {
+      if (navigator.clipboard) navigator.clipboard.writeText(pre.textContent);
+      copy.textContent = "已复制";
+    };
+    row.appendChild(copy);
+    box.appendChild(row);
+  } else {
+    (r.sub || []).forEach(function (f) {
+      box.appendChild(fieldNode(f, inputs));
+    });
+  }
+
+  if (r.key === "updateMirror") {
+    var speedRow = document.createElement("div");
+    speedRow.className = "btns";
+    var speedBtn = document.createElement("button");
+    speedBtn.textContent = "测速（直连）";
+    speedBtn.onclick = function () {
+      speedBtn.disabled = true;
+      speedBtn.textContent = "测速中…";
+      act("actionMirrorSpeed").then(function (j) {
+        speedBtn.disabled = false;
+        speedBtn.textContent = "测速（直连）";
+        setStat(j.msg || j.err || "完成", j.err ? "err" : "ok");
+      });
+    };
+    speedRow.appendChild(speedBtn);
+    box.appendChild(speedRow);
+  }
+
+  var btns = document.createElement("div");
+  btns.className = "btns";
+  var save = document.createElement("button");
+  save.className = "primary";
+  save.textContent = sheetSaveLabel(r.key);
+  save.onclick = function () {
+    save.disabled = true;
+    sheetSave(r, inputs).finally(function () { save.disabled = false; });
+  };
+  btns.appendChild(save);
+  var close = document.createElement("button");
+  close.textContent = "关闭";
+  close.onclick = function () { mask.remove(); };
+  btns.appendChild(close);
+  box.appendChild(btns);
+  mask.appendChild(box);
+  document.body.appendChild(mask);
+}
+
+function sheetSaveLabel(key) {
+  if (key === "serverConnect") return "保存并连接";
+  if (key === "actionBatchFill") return "开始补齐";
+  if (key === "tvPinEnabled") return "保存";
+  if (key === "tvPinChange") return "修改密码";
+  return "保存";
+}
+
+function fieldNode(f, inputs) {
+  var wrap = document.createElement("div");
+  wrap.className = "fld";
+  var lab = document.createElement("label");
+  lab.textContent = f.label;
+  wrap.appendChild(lab);
+  var el;
+  if (f.type === "bool") {
+    el = document.createElement("input");
+    el.type = "checkbox";
+    el.checked = f.value === "true";
+  } else if (f.type === "enum") {
+    el = document.createElement("select");
+    (f.options || []).forEach(function (o) {
+      var op = document.createElement("option");
+      op.value = o.v; op.textContent = o.n;
+      el.appendChild(op);
+    });
+    el.value = f.value;
+  } else if (f.type === "presets") {
+    el = document.createElement("select");
+    (f.options || []).forEach(function (o) {
+      var op = document.createElement("option");
+      op.value = o.v; op.textContent = o.n;
+      el.appendChild(op);
+    });
+    el.value = f.value || "";
+    el.onchange = function () {
+      post("updateMirror", el.value).then(function (j) {
+        if (j.err) setStat("未保存：" + j.err, "err"); else setStat("镜像已切换", "ok");
+      });
+    };
+  } else if (f.type === "int") {
+    el = document.createElement("input");
+    el.type = "number";
+    el.inputMode = "numeric";
+    el.value = f.value;
+  } else {
+    el = document.createElement("input");
+    el.type = "text";
+    el.value = f.value || "";
+    el.autocapitalize = "off";
+  }
+  wrap.appendChild(el);
+  if (f.hint) {
+    var hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = f.hint;
+    wrap.appendChild(hint);
+  }
+  inputs[f.key] = { node: el, type: f.type, original: f.value };
+  return wrap;
+}
+
+function valOf(item) {
+  if (item.type === "bool") return item.node.checked ? "true" : "false";
+  return item.node.value;
+}
+
+function sheetSave(r, inputs) {
+  // 特殊：服务器地址/密钥
+  if (r.key === "serverConnect") {
+    return act("actionSaveConnect", {
+      serverUrl: inputs.serverUrl ? inputs.serverUrl.node.value : "",
+      accessKey: inputs.accessKey ? inputs.accessKey.node.value : ""
+    }).then(function (j) {
+      if (j.err) setStat(j.err, "err"); else { setStat(j.msg || "已保存", "ok"); refresh(); }
+    });
+  }
+  // 特殊：批量补齐
+  if (r.key === "actionBatchFill") {
+    return act("actionBatchFill", {
+      fillLimit: inputs.fillLimit ? inputs.fillLimit.node.value : "0",
+      fillInterval: inputs.fillInterval ? inputs.fillInterval.node.value : "2000"
+    }).then(function (j) {
+      if (j.err) setStat(j.err, "err"); else { setStat(j.msg || "已开始", "ok"); refresh(); }
+    });
+  }
+  // 特殊：关闭密码锁（新密码留空 + 当前是已开启）
+  if (r.key === "tvPinEnabled") {
+    var pin = inputs.tvPinNew ? inputs.tvPinNew.node.value.trim() : "";
+    var chain = Promise.resolve();
+    if (pin) {
+      chain = chain.then(function () { return post("tvPinNew", pin); });
+    } else if ((r.value || "").indexOf("已开启") === 0) {
+      chain = chain.then(function () { return post("tvPinEnabled", "false"); });
+    } else {
+      setStat("请先输入 4–6 位数字密码", "err");
+      return Promise.resolve();
+    }
+    return chain.then(function (j) {
+      if (j && j.err) setStat("未保存：" + j.err, "err");
+      else { setStat("已保存 · " + r.label, "ok"); refresh(); }
+    });
+  }
+  // 普通：逐字段保存（只发有变化的）
+  var chain = Promise.resolve();
+  Object.keys(inputs).forEach(function (k) {
+    var item = inputs[k];
+    var v = valOf(item);
+    // 数字框留空 = 不改（避免 "端口不合法" 这类无意义报错）；其它类型留空照常提交（可清空）
+    if (item.type === "int" && v === "") return;
+    if (v === item.original) return;
+    chain = chain.then(function () {
+      return post(k, v).then(function (j) {
+        if (j && j.err) setStat("未保存（" + k + "）：" + j.err, "err");
+      });
+    });
+  });
+  setStat("保存中…");
+  return chain.then(function () { setStat("已保存 · " + r.label, "ok"); refresh(); });
+}
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>

@@ -142,11 +142,21 @@ class SubtitleCatProvider(
             // 用详情页自己的域名当基准：搜索可能是通过 www 成功的，而 workingBase 可能还是默认裸域
             val detailAbs = absolutize(detail, base())
             val hostBase = hostOf(detailAbs) ?: base()
-            val html = fetch(detailAbs, hostBase) ?: run {
-                // 域名互换再试一次（www ↔ 裸域）
-                val alt = swapHost(hostBase) ?: return@withContext null
-                fetch(detailAbs.replace(hostBase, alt), alt)
-            } ?: return@withContext null
+            // 详情页偶尔被限流/返回半截：最多试 3 轮（每轮取一次，失败换域名再取）
+            suspend fun fetchDetail(): String? {
+                repeat(3) { attempt ->
+                    val html = fetch(detailAbs, hostBase) ?: run {
+                        val alt = swapHost(hostBase)
+                        if (alt != null) fetch(detailAbs.replace(hostBase, alt), alt) else null
+                    }
+                    if (html != null && Regex("href=\"([^\"]+\\.(?:srt|ass|ssa|vtt|sub))\"", RegexOption.IGNORE_CASE).containsMatchIn(html)) {
+                        return html
+                    }
+                    if (attempt < 2) kotlinx.coroutines.delay(700L + attempt * 800L)
+                }
+                return null
+            }
+            val html = fetchDetail() ?: return@withContext null
             // 同时接受 srt / ass / ssa / vtt / sub（安装时统一转成 SRT）
             val links = Regex("href=\"([^\"]+\\.(?:srt|ass|ssa|vtt|sub))\"", RegexOption.IGNORE_CASE)
                 .findAll(html)

@@ -29,6 +29,8 @@ class VideoRepository(private val settings: SettingsStore) {
         sort: String = "recent",
         tags: List<String> = emptyList(),
         hideJav: Boolean = false,
+        directoryId: Long? = null,
+        subdirectory: String? = null,
     ): ApiResult<Page<VideoRow>> = apiCall {
         api().videos(
             limit = limit,
@@ -37,8 +39,14 @@ class VideoRepository(private val settings: SettingsStore) {
             search = search.takeIf { it.isNotBlank() },
             tags = tags.takeIf { it.isNotEmpty() }?.joinToString(","),
             hideJav = if (hideJav) true else null,
+            directoryId = directoryId,
+            subdirectory = subdirectory?.takeIf { it.isNotBlank() },
         )
     }
+
+    /** 视频子目录树（上游 2.1.4）。服务器 < 2.1.4 会 404，调用方据此隐藏入口。 */
+    suspend fun directories(): ApiResult<com.javboss.android.data.model.VideoDirectoriesResponse> =
+        apiCall { api().videoDirectories() }
 
     suspend fun detail(id: Long): ApiResult<VideoRow> = apiCall { api().video(id) }
 
